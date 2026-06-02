@@ -14,6 +14,10 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.util.Log
+import android.view.View
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
@@ -33,18 +37,18 @@ import java.util.*
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private lateinit var tvStatus: TextView
-    private lateinit var tvTop1Word: TextView
-    private lateinit var tvTop1Conf: TextView
-    private lateinit var tvTop2Word: TextView
-    private lateinit var tvTop2Conf: TextView
-    private lateinit var tvTop3Word: TextView
-    private lateinit var tvTop3Conf: TextView
+    private lateinit var tvCurrentWordLarge: TextView
+    private lateinit var tvConfidenceLine: TextView
+    private lateinit var tvTop1Small: TextView
+    private lateinit var tvTop2Small: TextView
+    private lateinit var tvTop3Small: TextView
     private lateinit var tvKeywords: TextView
     private lateinit var tvTranslation: TextView
     private lateinit var etServerIp: EditText
     private lateinit var btnConnect: Button
     private lateinit var btnSpeak: ImageButton
     private lateinit var rvHistory: RecyclerView
+    private lateinit var wvCamera: WebView
 
     private var webSocket: WebSocket? = null
     private var tts: TextToSpeech? = null
@@ -59,17 +63,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val spokenText = results[0]
                 tvTranslation.text = spokenText
                 tvTranslation.setTextColor(android.graphics.Color.parseColor("#38BDF8"))
-                
-                // Thêm vào history
-                historyAdapter?.addItem(HistoryItem(spokenText, "VOICE"))
-                rvHistory.scrollToPosition(0)
+                addHistoryItem(spokenText, "VOICE")
             }
         }
     }
 
-    // IP mặc định
     private var currentServerIp = "192.168.1.20"
-    private val SERVER_URL get() = "ws://$currentServerIp:8000/ws/sign-language"
+    private val SERVER_WS_URL get() = "ws://$currentServerIp:8000/ws/sign-language"
+    private val SERVER_STREAM_URL get() = "http://$currentServerIp:8000/video_feed"
 
     private val CHANNEL_ID = "sign_ai_notifications"
     private val NOTIFICATION_ID = 101
@@ -83,123 +84,74 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         // Ánh xạ UI
         tvStatus = findViewById(R.id.tvStatus)
-        tvTop1Word = findViewById(R.id.tvTop1Word)
-        tvTop1Conf = findViewById(R.id.tvTop1Conf)
-        tvTop2Word = findViewById(R.id.tvTop2Word)
-        tvTop2Conf = findViewById(R.id.tvTop2Conf)
-        tvTop3Word = findViewById(R.id.tvTop3Word)
-        tvTop3Conf = findViewById(R.id.tvTop3Conf)
+        tvCurrentWordLarge = findViewById(R.id.tvCurrentWordLarge)
+        tvConfidenceLine = findViewById(R.id.tvConfidenceLine)
+        tvTop1Small = findViewById(R.id.tvTop1Small)
+        tvTop2Small = findViewById(R.id.tvTop2Small)
+        tvTop3Small = findViewById(R.id.tvTop3Small)
         tvKeywords = findViewById(R.id.tvKeywords)
         tvTranslation = findViewById(R.id.tvTranslation)
         etServerIp = findViewById(R.id.etServerIp)
         btnConnect = findViewById(R.id.btnConnect)
         btnSpeak = findViewById(R.id.btnSpeak)
         rvHistory = findViewById(R.id.rvHistory)
+        wvCamera = findViewById(R.id.wvCamera)
 
         etServerIp.setText(currentServerIp)
 
-        // Cấu hình History RecyclerView
+        setupWebView()
+
         historyAdapter = HistoryAdapter(historyList)
         rvHistory.layoutManager = LinearLayoutManager(this)
         rvHistory.adapter = historyAdapter
 
-        // Khởi tạo Loa
         tts = TextToSpeech(this, this)
-
-        // Khởi tạo Speech Recognizer
         initSpeechRecognizer()
 
-        // Xử lý nút Kết nối/Sync IP
         btnConnect.setOnClickListener {
             val newIp = etServerIp.text.toString().trim()
             if (newIp.isNotEmpty()) {
                 currentServerIp = newIp
                 webSocket?.close(1000, "Switching IP")
                 connectWebSocket()
-                Toast.makeText(this, "Connecting to $newIp...", Toast.LENGTH_SHORT).show()
+                wvCamera.loadUrl(SERVER_STREAM_URL)
+                Toast.makeText(this, "Đang đồng bộ hệ thống: $newIp", Toast.LENGTH_SHORT).show()
             }
         }
 
-        // Xử lý nút Micro (Speech to Text)
-        btnSpeak.setOnClickListener {
-            startListening()
-        }
+        btnSpeak.setOnClickListener { startListening() }
 
-        // Kết nối Server sau một khoảng trễ nhỏ để UI sẵn sàng
-        tvStatus.postDelayed({
-            connectWebSocket()
+        tvStatus.postDelayed({ 
+            connectWebSocket() 
+            wvCamera.loadUrl(SERVER_STREAM_URL)
         }, 500)
     }
 
-    private fun initSpeechRecognizer() {
-        if (SpeechRecognizer.isRecognitionAvailable(this)) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
-            speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    tvTranslation.text = "Listening..."
-                }
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-                override fun onError(error: Int) {
-                    tvTranslation.text = "Error listening. Try again."
-                }
-                override fun onResults(results: Bundle?) {
-                    val data = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    if (!data.isNullOrEmpty()) {
-                        val spokenText = data[0]
-                        tvTranslation.text = spokenText
-                        tvTranslation.setTextColor(android.graphics.Color.parseColor("#38BDF8")) // Màu xanh cho lời nói
-                        
-                        // Thêm vào history
-                        historyAdapter?.addItem(HistoryItem(spokenText, "VOICE"))
-                        rvHistory.scrollToPosition(0)
-                    }
-                }
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-        }
-    }
-
-    private fun startListening() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.US.toString())
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say something...")
-        }
-        try {
-            speechResultLauncher.launch(intent)
-        } catch (e: Exception) {
-            Toast.makeText(this, "Speech recognition not available", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            val result = tts?.setLanguage(Locale.US)
-            if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                Log.e("TTS", "English language is not supported or missing data!")
-                runOnUiThread {
-                    Toast.makeText(this, "Your device is missing English TTS data. Please check Settings.", Toast.LENGTH_LONG).show()
-                }
-            } else {
-                Log.d("TTS", "TTS English is ready")
+    private fun setupWebView() {
+        wvCamera.apply {
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            webViewClient = WebViewClient()
+            settings.apply {
+                javaScriptEnabled = true
+                loadWithOverviewMode = true
+                useWideViewPort = true
+                setSupportZoom(false) 
+                builtInZoomControls = false
+                displayZoomControls = false
+                cacheMode = WebSettings.LOAD_NO_CACHE
+                domStorageEnabled = true
             }
-        } else {
-            Log.e("TTS", "TTS Initialization failed!")
         }
     }
 
     private fun connectWebSocket() {
         val client = OkHttpClient()
-        val request = Request.Builder().url(SERVER_URL).build()
+        val request = Request.Builder().url(SERVER_WS_URL).build()
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 runOnUiThread {
-                    tvStatus.text = "🟢 Đã kết nối"
+                    tvStatus.text = "🟢 Hệ thống Online"
                     tvStatus.setTextColor(android.graphics.Color.parseColor("#34D399"))
                 }
             }
@@ -209,19 +161,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                Log.e("WebSocket", "Lỗi kết nối: ${t.message}")
-                t.printStackTrace()
-                
                 runOnUiThread {
-                    tvStatus.text = "🔴 Lỗi kết nối: ${t.message}"
+                    tvStatus.text = "🔴 Mất kết nối Server"
                     tvStatus.setTextColor(android.graphics.Color.parseColor("#F87171"))
                 }
-                // Tự động thử kết nối lại sau 3 giây mà không làm treo thread của OkHttp
-                Timer().schedule(object : TimerTask() {
-                    override fun run() {
-                        connectWebSocket()
-                    }
-                }, 3000)
+                Timer().schedule(object : TimerTask() { override fun run() { connectWebSocket() } }, 5000)
             }
         })
     }
@@ -232,79 +176,104 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val event = json.optString("event")
 
             if (event == "word_detected") {
-                // Xử lý mảng Keywords
+                // Hiển thị chuỗi từ khóa theo cấu trúc cộng: A + B + C
                 val keywordsArray = json.getJSONArray("keywords")
                 val keywordsList = mutableListOf<String>()
                 for (i in 0 until keywordsArray.length()) keywordsList.add(keywordsArray.getString(i))
-                tvKeywords.text = keywordsList.joinToString(" ➔ ")
+                
+                if (keywordsList.isNotEmpty()) {
+                    tvKeywords.text = keywordsList.joinToString(" + ")
+                } else {
+                    tvKeywords.text = "Đang chờ từ khóa..."
+                }
 
-                // Reset vùng dịch
-                tvTranslation.text = "Đang chờ ngắt câu..."
-                tvTranslation.setTextColor(android.graphics.Color.parseColor("#94A3B8"))
-
-                // Xử lý Top 3 (Do server mới gửi về)
+                // Hiển thị Top 3 dự đoán
                 if (json.has("top3")) {
                     val top3Array = json.getJSONArray("top3")
-
+                    
+                    // Cập nhật khung chính (Top 1)
                     if (top3Array.length() > 0) {
                         val obj1 = top3Array.getJSONObject(0)
-                        tvTop1Word.text = obj1.getString("word")
-                        tvTop1Conf.text = "${(obj1.getDouble("confidence") * 100).toInt()}%"
+                        val word1 = obj1.getString("word")
+                        val conf1 = (obj1.getDouble("confidence") * 100).toInt()
+                        tvCurrentWordLarge.text = word1
+                        tvConfidenceLine.text = "Độ tin cậy: $conf1%"
+                        tvTop1Small.text = "1. $word1"
+                    } else {
+                        tvTop1Small.text = "1. ---"
                     }
+
+                    // Cập nhật Top 2
                     if (top3Array.length() > 1) {
                         val obj2 = top3Array.getJSONObject(1)
-                        tvTop2Word.text = obj2.getString("word")
-                        tvTop2Conf.text = "${(obj2.getDouble("confidence") * 100).toInt()}%"
+                        tvTop2Small.text = "2. ${obj2.getString("word")}"
+                    } else {
+                        tvTop2Small.text = "2. ---"
                     }
+
+                    // Cập nhật Top 3
                     if (top3Array.length() > 2) {
                         val obj3 = top3Array.getJSONObject(2)
-                        tvTop3Word.text = obj3.getString("word")
-                        tvTop3Conf.text = "${(obj3.getDouble("confidence") * 100).toInt()}%"
+                        tvTop3Small.text = "3. ${obj3.getString("word")}"
+                    } else {
+                        tvTop3Small.text = "3. ---"
                     }
                 }
-            }
-            else if (event == "translation_success") {
+            } else if (event == "translation_success") {
                 val sentence = json.getString("natural_sentence")
-                Log.d("TTS_DEBUG", "Câu nhận được từ Server: $sentence")
+                
+                // Cập nhật text dịch
+                tvTranslation.text = "Dịch: $sentence"
+                
+                // Xóa nội dung khung dự đoán và chuỗi cộng dồn khi đã thành câu
+                tvCurrentWordLarge.text = "---"
+                tvConfidenceLine.text = "Đã hoàn thành câu"
+                tvTop1Small.text = "1. ---"
+                tvTop2Small.text = "2. ---"
+                tvTop3Small.text = "3. ---"
+                tvKeywords.text = "Sẵn sàng cho câu mới"
 
-                // Cập nhật UI
-                tvTranslation.text = sentence
-                tvTranslation.setTextColor(android.graphics.Color.parseColor("#FFFFFF"))
-
-                // Thêm vào history
-                historyAdapter?.addItem(HistoryItem(sentence, "SIGN LANGUAGE"))
+                // Thêm vào lịch sử (có kiểm tra trùng lặp)
+                addHistoryItem(sentence, "SIGN LANGUAGE")
+                
                 rvHistory.scrollToPosition(0)
-
-                // HIỂN THỊ NOTIFICATION
                 showNotification(sentence)
-
-                // RUNG THÔNG BÁO
                 triggerVibration()
-
-                // ĐỌC RA LOA (Set to English)
-                tts?.language = Locale.US
-                val speakResult = tts?.speak(sentence, TextToSpeech.QUEUE_FLUSH, null, "UtteranceID")
-
-                if (speakResult == TextToSpeech.ERROR) {
-                    Log.e("TTS", "Lỗi khi gọi hàm speak")
-                }
+                tts?.speak(sentence, TextToSpeech.QUEUE_FLUSH, null, "ID")
             }
-        } catch (e: Exception) {
-            Log.e("JSON_ERROR", "Lỗi parse JSON: ${e.message}")
+        } catch (e: Exception) { Log.e("JSON", "Lỗi xử lý dữ liệu: ${e.message}") }
+    }
+
+    private fun addHistoryItem(content: String, type: String) {
+        // Kiểm tra nếu câu mới giống hệt câu cuối cùng trong lịch sử thì không thêm (Tránh trùng lặp)
+        if (historyList.isNotEmpty() && historyList[0].text == content) {
+            return
         }
+        historyAdapter?.addItem(HistoryItem(content, type))
+    }
+
+    private fun initSpeechRecognizer() {
+        if (SpeechRecognizer.isRecognitionAvailable(this)) {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+        }
+    }
+
+    private fun startListening() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+        }
+        speechResultLauncher.launch(intent)
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) tts?.setLanguage(Locale.getDefault())
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = "SignAI Translation"
-            val descriptionText = "Notifications for translated sentences"
-            val importance = NotificationManager.IMPORTANCE_HIGH
-            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
-                description = descriptionText
-            }
-            val notificationManager: NotificationManager =
-                getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
+            val channel = NotificationChannel(CHANNEL_ID, "SignAI", NotificationManager.IMPORTANCE_HIGH)
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
         }
     }
 
@@ -318,32 +287,27 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun showNotification(message: String) {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher) // Bạn có thể thay bằng icon khác
-            .setContentTitle("New Translation")
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Dịch ngôn ngữ ký hiệu")
             .setContentText(message)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-
-        with(NotificationManagerCompat.from(this)) {
-            if (ActivityCompat.checkSelfPermission(this@MainActivity, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                notify(NOTIFICATION_ID, builder.build())
-            }
-        }
+        NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, builder.build())
     }
 
     private fun triggerVibration() {
-        val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE))
+            v.vibrate(VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE))
         } else {
-            vibrator.vibrate(200)
+            v.vibrate(200)
         }
     }
 
     override fun onDestroy() {
-        tts?.stop()
         tts?.shutdown()
         webSocket?.close(1000, "App closed")
+        wvCamera.destroy()
         super.onDestroy()
     }
 }
