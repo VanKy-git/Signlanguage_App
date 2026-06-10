@@ -45,6 +45,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btnConnect: Button
     private lateinit var btnSpeak: ImageButton
     private lateinit var rvHistory: RecyclerView
+    private lateinit var wvCamera: android.webkit.WebView
 
     private var webSocket: WebSocket? = null
     private var tts: TextToSpeech? = null
@@ -95,8 +96,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         btnConnect = findViewById(R.id.btnConnect)
         btnSpeak = findViewById(R.id.btnSpeak)
         rvHistory = findViewById(R.id.rvHistory)
+        wvCamera = findViewById(R.id.wvCamera)
 
         etServerIp.setText(currentServerIp)
+
+        // Cấu hình WebView
+        setupWebView()
 
         // Cấu hình History RecyclerView
         historyAdapter = HistoryAdapter(historyList)
@@ -116,6 +121,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 currentServerIp = newIp
                 webSocket?.close(1000, "Switching IP")
                 connectWebSocket()
+                loadCameraStream()
                 Toast.makeText(this, "Connecting to $newIp...", Toast.LENGTH_SHORT).show()
             }
         }
@@ -128,7 +134,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         // Kết nối Server sau một khoảng trễ nhỏ để UI sẵn sàng
         tvStatus.postDelayed({
             connectWebSocket()
+            loadCameraStream()
         }, 500)
+    }
+
+    private fun setupWebView() {
+        wvCamera.apply {
+            webViewClient = android.webkit.WebViewClient()
+            settings.apply {
+                javaScriptEnabled = true
+                loadWithOverviewMode = true
+                useWideViewPort = true
+                setSupportZoom(false)
+            }
+        }
+    }
+
+    private fun loadCameraStream() {
+        val streamUrl = "http://$currentServerIp:8000/video_feed"
+        wvCamera.loadUrl(streamUrl)
     }
 
     private fun initSpeechRecognizer() {
@@ -270,6 +294,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 // Cập nhật UI
                 tvTranslation.text = sentence
                 tvTranslation.setTextColor(android.graphics.Color.parseColor("#FFFFFF"))
+
+                // Xóa queue từ khóa
+                tvKeywords.text = "Chưa có tín hiệu..."
 
                 // Thêm vào history
                 historyAdapter?.addItem(HistoryItem(sentence, "SIGN LANGUAGE"))
